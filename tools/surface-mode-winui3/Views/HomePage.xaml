@@ -62,31 +62,25 @@
    </Border>
    <Border Style="{StaticResource Card}">
     <StackPanel Spacing="10">
-     <TextBlock x:Name="KeyMapSection" Style="{StaticResource Section}"/>
-     <ToggleSwitch x:Name="KeyMapEnabled"/>
-     <TextBlock x:Name="KeyMapHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-     <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-      <TextBlock x:Name="VolumeDownChord" TextWrapping="Wrap" VerticalAlignment="Center"/>
-      <ComboBox x:Name="VolumeDownTarget" Grid.Column="1" MinWidth="150"/>
-      <CheckBox x:Name="DownControl" MinWidth="0" Grid.Column="2"/>
-      <CheckBox x:Name="DownAlt" MinWidth="0" Grid.Column="3"/>
-      <CheckBox x:Name="DownShift" MinWidth="0" Grid.Column="4"/>
-      <CheckBox x:Name="DownWindows" MinWidth="0" Grid.Column="5"/>
-     </Grid>
-     <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-      <TextBlock x:Name="VolumeUpChord" TextWrapping="Wrap" VerticalAlignment="Center"/>
-      <ComboBox x:Name="VolumeUpTarget" Grid.Column="1" MinWidth="150"/>
-      <CheckBox x:Name="UpControl" MinWidth="0" Grid.Column="2"/>
-      <CheckBox x:Name="UpAlt" MinWidth="0" Grid.Column="3"/>
-      <CheckBox x:Name="UpShift" MinWidth="0" Grid.Column="4"/>
-      <CheckBox x:Name="UpWindows" MinWidth="0" Grid.Column="5"/>
-     </Grid>
+     <TextBlock x:Name="OglSection" Style="{StaticResource Section}"/>
+     <Grid x:Name="OglEngine"/>
     </StackPanel>
    </Border>
    <Border Style="{StaticResource Card}">
     <StackPanel Spacing="10">
-     <TextBlock x:Name="OglSection" Style="{StaticResource Section}"/>
-     <Grid x:Name="OglEngine"/>
+     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+      <TextBlock x:Name="ShortcutSection" Style="{StaticResource Section}" VerticalAlignment="Center"/>
+      <TextBlock x:Name="ShortcutStatus" Grid.Column="1" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+     </Grid>
+     <ToggleSwitch x:Name="ShortcutEnabled"/>
+     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+      <TextBlock x:Name="VolDownLabel" VerticalAlignment="Center"/>
+      <Button x:Name="VolDownBtn" Grid.Column="1" MinWidth="148" Click="EditVolDown"/>
+     </Grid>
+     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+      <TextBlock x:Name="VolUpLabel" VerticalAlignment="Center"/>
+      <Button x:Name="VolUpBtn" Grid.Column="1" MinWidth="148" Click="EditVolUp"/>
+     </Grid>
     </StackPanel>
    </Border>
    </StackPanel>

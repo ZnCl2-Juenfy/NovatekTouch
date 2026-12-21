@@ -1,35 +1,24 @@
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
 
 namespace ShengControlCenter;
 
 public sealed partial class HomePage : Page
 {
-    sealed record KeyOption(string Name, int Code);
-
-    readonly KeyOption[] keyOptions = CreateKeyOptions();
-
-    static KeyOption[] CreateKeyOptions()
-    {
-        var options = new System.Collections.Generic.List<KeyOption>
-        {
-            new(Lang.T("无", "None"), 0), new("Print Screen", 0x2c), new("Escape", 0x1b),
-            new("Enter", 0x0d), new("Space", 0x20), new("Tab", 0x09), new("Backspace", 0x08),
-            new("Insert", 0x2d), new("Delete", 0x2e), new("Home", 0x24), new("End", 0x23),
-            new("Page Up", 0x21), new("Page Down", 0x22), new("Left", 0x25), new("Up", 0x26),
-            new("Right", 0x27), new("Down", 0x28)
-        };
-        for (int key = 0x30; key <= 0x39; key++) options.Add(new(((char)key).ToString(), key));
-        for (int key = 0x41; key <= 0x5a; key++) options.Add(new(((char)key).ToString(), key));
-        for (int key = 1; key <= 24; key++) options.Add(new($"F{key}", 0x6f + key));
-        return options.ToArray();
-    }
-
     readonly App app = App.Instance;
     readonly Pills area, light, posture, ogl;
     bool updating;
+
+    [DllImport("user32.dll")]
+    static extern short GetAsyncKeyState(int vKey);
+    [DllImport("user32.dll")]
+    static extern uint MapVirtualKeyW(uint uCode, uint uMapType);
 
     static string[] PostureLabels => Lang.IsZh
         ? new[] { "跟随键盘", "锁定桌面", "锁定平板" }
@@ -69,21 +58,11 @@ public sealed partial class HomePage : Page
             bool on = TouchpadSmooth.IsOn;
             app.Change(h => h.SetTouchpadSmooth(on));
         };
-        VolumeDownTarget.SelectionChanged += (_, _) => UpdateKeyMap(false);
-        VolumeUpTarget.SelectionChanged += (_, _) => UpdateKeyMap(true);
-        foreach (var box in new[] { DownControl, DownAlt, DownShift, DownWindows })
+        ShortcutEnabled.Toggled += (_, _) =>
         {
-            box.Checked += (_, _) => UpdateKeyMap(false);
-            box.Unchecked += (_, _) => UpdateKeyMap(false);
-        }
-        foreach (var box in new[] { UpControl, UpAlt, UpShift, UpWindows })
-        {
-            box.Checked += (_, _) => UpdateKeyMap(true);
-            box.Unchecked += (_, _) => UpdateKeyMap(true);
-        }
-        KeyMapEnabled.Toggled += (_, _) =>
-        {
-            if (!updating) app.UpdateKeyMapping(config => config.Enabled = KeyMapEnabled.IsOn);
+            if (updating) return;
+            bool on = ShortcutEnabled.IsOn;
+            app.UpdateKeyMapping(m => m.Enabled = on);
         };
         app.DeviceChanged += Update;
         app.StatsChanged += ReadStats;
@@ -121,63 +100,26 @@ public sealed partial class HomePage : Page
         BrightenBtn.Content = Lang.T("调亮 10%", "+10%");
         PostureBtn.Content = Lang.T("切换形态", "Toggle Posture");
         RepairBtn.Content = Lang.T("修复图标间距", "Fix Icon Spacing");
-        KeyMapSection.Text = Lang.T("按键映射", "Key Mapping");
-        KeyMapEnabled.Header = Lang.T("启用组合键映射", "Enable key mapping");
-        UpdateKeyMapHint();
-        VolumeDownChord.Text = Lang.T("电源 + 音量减", "Power + Volume Down");
-        VolumeUpChord.Text = Lang.T("电源 + 音量加", "Power + Volume Up");
-        DownControl.Content = UpControl.Content = "Ctrl";
-        DownAlt.Content = UpAlt.Content = "Alt";
-        DownShift.Content = UpShift.Content = "Shift";
-        DownWindows.Content = UpWindows.Content = "Win";
-        keyOptions[0] = new(Lang.T("无", "None"), 0);
-        var names = keyOptions.Select(option => option.Name).ToArray();
-        VolumeDownTarget.ItemsSource = names;
-        VolumeUpTarget.ItemsSource = names;
-        KeyMapEnabled.IsOn = app.KeyMapping.Enabled;
-        VolumeDownTarget.SelectedIndex = Array.FindIndex(keyOptions, k => k.Code == app.KeyMapping.VolumeDownKey);
-        VolumeUpTarget.SelectedIndex = Array.FindIndex(keyOptions, k => k.Code == app.KeyMapping.VolumeUpKey);
-        DownControl.IsChecked = (app.KeyMapping.VolumeDownModifiers & KeyRemapService.ModControl) != 0;
-        DownAlt.IsChecked = (app.KeyMapping.VolumeDownModifiers & KeyRemapService.ModAlt) != 0;
-        DownShift.IsChecked = (app.KeyMapping.VolumeDownModifiers & KeyRemapService.ModShift) != 0;
-        DownWindows.IsChecked = (app.KeyMapping.VolumeDownModifiers & KeyRemapService.ModWindows) != 0;
-        UpControl.IsChecked = (app.KeyMapping.VolumeUpModifiers & KeyRemapService.ModControl) != 0;
-        UpAlt.IsChecked = (app.KeyMapping.VolumeUpModifiers & KeyRemapService.ModAlt) != 0;
-        UpShift.IsChecked = (app.KeyMapping.VolumeUpModifiers & KeyRemapService.ModShift) != 0;
-        UpWindows.IsChecked = (app.KeyMapping.VolumeUpModifiers & KeyRemapService.ModWindows) != 0;
         posture.UpdateNames(PostureLabels);
         TouchpadSmooth.OnContent = TouchpadSmooth.OffContent = Lang.T("触控板平滑增强", "Touchpad Smoothing");
         OglSection.Text = Lang.T("OpenGL 引擎", "OpenGL Engine");
+        ShortcutSection.Text = Lang.T("快捷键", "Shortcuts");
+        ShortcutEnabled.OnContent = ShortcutEnabled.OffContent = Lang.T("电源组合键", "Power Chords");
+        VolDownLabel.Text = Lang.T("电源 + 音量减", "Power + Volume Down");
+        VolUpLabel.Text = Lang.T("电源 + 音量加", "Power + Volume Up");
+        RefreshShortcutControls();
         updating = false;
     }
 
-    void UpdateKeyMap(bool volumeUp)
+    void RefreshShortcutControls()
     {
-        if (updating) return;
-        if (volumeUp)
-        {
-            int modifiers = (UpControl.IsChecked == true ? KeyRemapService.ModControl : 0) |
-                (UpAlt.IsChecked == true ? KeyRemapService.ModAlt : 0) |
-                (UpShift.IsChecked == true ? KeyRemapService.ModShift : 0) |
-                (UpWindows.IsChecked == true ? KeyRemapService.ModWindows : 0);
-            app.UpdateKeyMapping(config =>
-            {
-                if (VolumeUpTarget.SelectedIndex >= 0) config.VolumeUpKey = keyOptions[VolumeUpTarget.SelectedIndex].Code;
-                config.VolumeUpModifiers = modifiers;
-            });
-        }
-        else
-        {
-            int modifiers = (DownControl.IsChecked == true ? KeyRemapService.ModControl : 0) |
-                (DownAlt.IsChecked == true ? KeyRemapService.ModAlt : 0) |
-                (DownShift.IsChecked == true ? KeyRemapService.ModShift : 0) |
-                (DownWindows.IsChecked == true ? KeyRemapService.ModWindows : 0);
-            app.UpdateKeyMapping(config =>
-            {
-                if (VolumeDownTarget.SelectedIndex >= 0) config.VolumeDownKey = keyOptions[VolumeDownTarget.SelectedIndex].Code;
-                config.VolumeDownModifiers = modifiers;
-            });
-        }
+        var km = app.KeyMapping;
+        ShortcutEnabled.IsOn = km.Enabled;
+        VolDownBtn.Content = km.VolumeDown.FormatLabel();
+        VolUpBtn.Content = km.VolumeUp.FormatLabel();
+        VolDownBtn.IsEnabled = km.Enabled;
+        VolUpBtn.IsEnabled = km.Enabled;
+        ShortcutStatus.Text = app.ChordDeviceConnected ? "" : Lang.T("需更新 ShengKeys", "Needs ShengKeys 2.3.1+");
     }
 
     void ReadStats()
@@ -185,16 +127,8 @@ public sealed partial class HomePage : Page
         if (app.Stats is { } s) LiveStats.Text = $"{s.Cpu}      {s.Ram}      {s.Battery}";
     }
 
-    void UpdateKeyMapHint()
-    {
-        KeyMapHint.Text = app.KeyMapping.Mask != 0 && !app.ChordDeviceConnected
-            ? Lang.T("未连接到兼容的按键驱动。请检查 ShengKeys 2.3 或更高版本。", "No compatible button driver detected. Check for ShengKeys 2.3 or later.")
-            : Lang.T("按住电源键再按音量键。启用映射时，单按电源键会在松开时生效。", "Hold Power, then press a volume key. With mappings active, Power alone acts on release.");
-    }
-
     void Update()
     {
-        UpdateKeyMapHint();
         ErrorText.Text = app.HardwareError ?? "";
         ErrorText.Visibility = ErrorText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (app.Device is not { } d) return;
@@ -211,6 +145,7 @@ public sealed partial class HomePage : Page
         ogl.SetEnabled(0, oglFound && !app.OglBusy);
         ogl.SetEnabled(1, oglFound && d.Graphics.HasNativeFreedreno64 && !app.OglBusy);
         OglEngine.Opacity = app.OglBusy ? 0.6 : 1.0;
+        RefreshShortcutControls();
         updating = false;
     }
 
@@ -222,4 +157,218 @@ public sealed partial class HomePage : Page
     void Repair(object sender, RoutedEventArgs e) => app.Change(_ => { HardwareBackend.FixDesktopIconSpacing(true); return null; });
     void Pair(object sender, RoutedEventArgs e) => app.Change(_ => HardwareBackend.LaunchFocusPenPairing());
     async void PenSettings(object sender, RoutedEventArgs e) => await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:pen"));
+    void EditVolDown(object sender, RoutedEventArgs e) => _ = OpenShortcutEditor(isUp: false);
+    void EditVolUp(object sender, RoutedEventArgs e) => _ = OpenShortcutEditor(isUp: true);
+
+    async System.Threading.Tasks.Task OpenShortcutEditor(bool isUp)
+    {
+        var draft = (isUp ? app.KeyMapping.VolumeUp : app.KeyMapping.VolumeDown).Clone();
+        var root = new StackPanel { Spacing = 10, MinWidth = 360 };
+        var preview = new TextBlock { FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        var recordBtn = new ToggleButton { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var modeBox = new ComboBox
+        {
+            Header = Lang.T("模式", "Mode"),
+            ItemsSource = new[] { "VK", "Scan Code" },
+            SelectedIndex = draft.UseScanCode ? 1 : 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var presetBox = new ComboBox
+        {
+            Header = Lang.T("常用键", "Key"),
+            ItemsSource = KeyCatalog.Presets.Select(p => p.Label).ToArray(),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var codeBox = new TextBox
+        {
+            Header = Lang.T("代码 (十进制 / 0x十六进制)", "Code (dec / 0xhex)"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var extCheck = new CheckBox { Content = Lang.T("扩展键 (E0)", "Extended (E0)") };
+
+        var modFlags = new[]
+        {
+            (ChordMods.LCtrl, "LCtrl"), (ChordMods.RCtrl, "RCtrl"),
+            (ChordMods.LAlt, "LAlt"), (ChordMods.RAlt, "RAlt"),
+            (ChordMods.LShift, "LShift"), (ChordMods.RShift, "RShift"),
+            (ChordMods.LWin, "LWin"), (ChordMods.RWin, "RWin"),
+        };
+        var modButtons = new ToggleButton[modFlags.Length];
+        var modGrid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
+        for (int c = 0; c < 4; c++) modGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        modGrid.RowDefinitions.Add(new RowDefinition());
+        modGrid.RowDefinitions.Add(new RowDefinition());
+        for (int i = 0; i < modFlags.Length; i++)
+        {
+            var tb = new ToggleButton
+            {
+                Content = modFlags[i].Item2,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                FontSize = 12,
+                Padding = new Thickness(4, 6, 4, 6),
+            };
+            modButtons[i] = tb;
+            Grid.SetColumn(tb, i % 4);
+            Grid.SetRow(tb, i / 4);
+            modGrid.Children.Add(tb);
+        }
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var clearBtn = new Button { Content = Lang.T("禁用", "Disable") };
+        var resetBtn = new Button { Content = Lang.T("默认", "Default") };
+        var testBtn = new Button { Content = Lang.T("测试", "Test") };
+        var errText = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"],
+            Visibility = Visibility.Collapsed,
+        };
+        actions.Children.Add(clearBtn);
+        actions.Children.Add(resetBtn);
+        actions.Children.Add(testBtn);
+
+        bool syncingUi = false;
+        void SyncDialogUi()
+        {
+            syncingUi = true;
+            preview.Text = draft.FormatLabel();
+            recordBtn.Content = recordBtn.IsChecked == true
+                ? Lang.T("按下任意键…", "Press any key…")
+                : Lang.T("录制快捷键", "Record Shortcut");
+            modeBox.SelectedIndex = draft.UseScanCode ? 1 : 0;
+            presetBox.Visibility = draft.UseScanCode ? Visibility.Collapsed : Visibility.Visible;
+            int code = draft.UseScanCode ? draft.ScanCode : draft.Vk;
+            codeBox.Text = code > 0 ? $"0x{code:X2}" : "";
+            presetBox.SelectedIndex = !draft.UseScanCode
+                ? Array.FindIndex(KeyCatalog.Presets, p => p.Vk == draft.Vk)
+                : -1;
+            extCheck.IsChecked = draft.Extended;
+            for (int i = 0; i < modFlags.Length; i++)
+                modButtons[i].IsChecked = (draft.Modifiers & (uint)modFlags[i].Item1) != 0;
+            syncingUi = false;
+        }
+
+        modeBox.SelectionChanged += (_, _) =>
+        {
+            if (syncingUi) return;
+            draft.UseScanCode = modeBox.SelectedIndex == 1;
+            SyncDialogUi();
+        };
+        presetBox.SelectionChanged += (_, _) =>
+        {
+            if (syncingUi || presetBox.SelectedIndex < 0) return;
+            draft.UseScanCode = false;
+            draft.Vk = KeyCatalog.Presets[presetBox.SelectedIndex].Vk;
+            draft.Extended = KeyCatalog.IsKnownExtendedVk(draft.Vk);
+            errText.Visibility = Visibility.Collapsed;
+            SyncDialogUi();
+        };
+        codeBox.TextChanged += (_, _) =>
+        {
+            if (syncingUi) return;
+            string t = codeBox.Text?.Trim() ?? "";
+            if (t.Length == 0)
+            {
+                if (draft.UseScanCode) draft.ScanCode = 0; else draft.Vk = 0;
+                preview.Text = draft.FormatLabel();
+                errText.Visibility = Visibility.Collapsed;
+                return;
+            }
+            if (KeyCatalog.TryParseCode(t, out int v) && v >= 0 && v <= (draft.UseScanCode ? 0xFF : 0xFE))
+            {
+                if (draft.UseScanCode) draft.ScanCode = v;
+                else
+                {
+                    draft.Vk = v;
+                    draft.Extended = KeyCatalog.IsKnownExtendedVk(v);
+                }
+                preview.Text = draft.FormatLabel();
+                errText.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                errText.Text = Lang.T("无效代码", "Invalid code");
+                errText.Visibility = Visibility.Visible;
+            }
+        };
+        extCheck.Click += (_, _) => { if (!syncingUi) { draft.Extended = extCheck.IsChecked == true; preview.Text = draft.FormatLabel(); } };
+        for (int i = 0; i < modButtons.Length; i++)
+        {
+            int idx = i;
+            modButtons[i].Click += (_, _) =>
+            {
+                if (syncingUi) return;
+                uint flag = (uint)modFlags[idx].Item1;
+                if (modButtons[idx].IsChecked == true) draft.Modifiers |= flag;
+                else draft.Modifiers &= ~flag;
+                preview.Text = draft.FormatLabel();
+            };
+        }
+        clearBtn.Click += (_, _) => { draft.Vk = 0; draft.ScanCode = 0; draft.Modifiers = 0; draft.Extended = false; recordBtn.IsChecked = false; SyncDialogUi(); };
+        resetBtn.Click += (_, _) => { draft = isUp ? KeyMappingConfig.DefaultVolumeUp() : KeyMappingConfig.DefaultVolumeDown(); recordBtn.IsChecked = false; SyncDialogUi(); };
+        testBtn.Click += (_, _) =>
+        {
+            if (KeySender.Send(draft, out string e)) errText.Visibility = Visibility.Collapsed;
+            else { errText.Text = e ?? Lang.T("未设置按键", "No key set"); errText.Visibility = Visibility.Visible; }
+        };
+        recordBtn.Click += (_, _) => SyncDialogUi();
+
+        void OnRecordKeyDown(object s, KeyRoutedEventArgs ke)
+        {
+            if (recordBtn.IsChecked != true) return;
+            ke.Handled = true;
+            int vk = (int)ke.Key;
+            if (vk is 0x10 or 0x11 or 0x12 or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5 or 0x5B or 0x5C)
+                return; // Wait for the main non-modifier key.
+            uint mods = 0;
+            if ((GetAsyncKeyState(0xA2) & 0x8000) != 0) mods |= (uint)ChordMods.LCtrl;
+            if ((GetAsyncKeyState(0xA3) & 0x8000) != 0) mods |= (uint)ChordMods.RCtrl;
+            if ((GetAsyncKeyState(0xA4) & 0x8000) != 0) mods |= (uint)ChordMods.LAlt;
+            if ((GetAsyncKeyState(0xA5) & 0x8000) != 0) mods |= (uint)ChordMods.RAlt;
+            if ((GetAsyncKeyState(0xA0) & 0x8000) != 0) mods |= (uint)ChordMods.LShift;
+            if ((GetAsyncKeyState(0xA1) & 0x8000) != 0) mods |= (uint)ChordMods.RShift;
+            if ((GetAsyncKeyState(0x5B) & 0x8000) != 0) mods |= (uint)ChordMods.LWin;
+            if ((GetAsyncKeyState(0x5C) & 0x8000) != 0) mods |= (uint)ChordMods.RWin;
+            draft.UseScanCode = false;
+            draft.Vk = vk;
+            uint vsc = MapVirtualKeyW((uint)vk, 4);
+            draft.ScanCode = (int)(vsc & 0xFF);
+            draft.Extended = ke.KeyStatus.IsExtendedKey || (vsc >> 8) == 0xE0 || KeyCatalog.IsKnownExtendedVk(vk);
+            draft.Modifiers = mods;
+            recordBtn.IsChecked = false;
+            errText.Visibility = Visibility.Collapsed;
+            SyncDialogUi();
+        }
+
+        root.Children.Add(preview);
+        root.Children.Add(recordBtn);
+        root.Children.Add(modeBox);
+        root.Children.Add(presetBox);
+        root.Children.Add(codeBox);
+        root.Children.Add(extCheck);
+        root.Children.Add(modGrid);
+        root.Children.Add(actions);
+        root.Children.Add(errText);
+        SyncDialogUi();
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = isUp ? Lang.T("电源 + 音量加", "Power + Volume Up") : Lang.T("电源 + 音量减", "Power + Volume Down"),
+            Content = root,
+            PrimaryButtonText = Lang.T("保存", "Save"),
+            CloseButtonText = Lang.T("取消", "Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        dialog.PreviewKeyDown += OnRecordKeyDown;
+        var res = await dialog.ShowAsync();
+        if (res == ContentDialogResult.Primary)
+        {
+            app.UpdateKeyMapping(m =>
+            {
+                if (isUp) m.VolumeUp = draft.Clone();
+                else m.VolumeDown = draft.Clone();
+            });
+        }
+    }
 }

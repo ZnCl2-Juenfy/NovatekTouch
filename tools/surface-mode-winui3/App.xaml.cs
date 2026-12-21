@@ -13,6 +13,9 @@ public partial class App : Application
 {
     internal static App Instance => (App)Current;
     internal readonly FpsHudConfig Config = FpsHudConfig.Load();
+    internal readonly KeyMappingConfig KeyMapping = new();
+    internal readonly TorchService Torch = new(HardwareBackend.OpenTorchDevice);
+    KeyChordListener keyRemap;
     readonly HardwareBackend hardware = new();
     readonly SemaphoreSlim queue = new(1);
     readonly TelemetryBackend telemetry = new();
@@ -20,18 +23,14 @@ public partial class App : Application
         "WinSheng", "ui_settings.ini");
     readonly int initialRequest;
     TrayIconService tray;
-    KeyRemapService keyRemap;
     TrayFlyoutWindow flyout;
     FpsHudWindow overlay;
     MainWindow main;
-    DispatcherTimer sampling, syncing, reopenFlyout;
+    DispatcherTimer sampling, syncing, reopenFlyout, torchTimer;
     bool samplingNow, reopenFlyoutPending;
     internal bool Exiting { get; private set; }
     internal HardwareBackend.State Device { get; private set; }
     internal TelemetryBackend.Reading Stats { get; private set; }
-    internal readonly KeyMappingConfig KeyMapping = new();
-    internal readonly TorchService Torch = new(HardwareBackend.OpenTorchDevice);
-    DispatcherTimer torchTimer;
     internal event Action DeviceChanged, StatsChanged, SettingsChanged;
     internal string HardwareError { get; private set; }
     internal bool OglBusy { get; private set; }
@@ -54,11 +53,28 @@ public partial class App : Application
                 else if (line.Equals("Theme=Light", StringComparison.OrdinalIgnoreCase)) Config.IsDark = false;
                 else if (line.Equals("Lang=zh", StringComparison.OrdinalIgnoreCase)) Lang.SetZh(true);
                 else if (line.Equals("Lang=en", StringComparison.OrdinalIgnoreCase)) Lang.SetZh(false);
-                else if (line.Equals("KeyMapEnabled=false", StringComparison.OrdinalIgnoreCase)) KeyMapping.Enabled = false;
-                else if (line.StartsWith("VolumeDownKey=", StringComparison.OrdinalIgnoreCase) && int.TryParse(line.AsSpan(14), out int downKey) && downKey is >= 0 and <= 0xff) KeyMapping.VolumeDownKey = downKey;
-                else if (line.StartsWith("VolumeDownModifiers=", StringComparison.OrdinalIgnoreCase) && int.TryParse(line.AsSpan(20), out int downModifiers)) KeyMapping.VolumeDownModifiers = downModifiers & 15;
-                else if (line.StartsWith("VolumeUpKey=", StringComparison.OrdinalIgnoreCase) && int.TryParse(line.AsSpan(12), out int upKey) && upKey is >= 0 and <= 0xff) KeyMapping.VolumeUpKey = upKey;
-                else if (line.StartsWith("VolumeUpModifiers=", StringComparison.OrdinalIgnoreCase) && int.TryParse(line.AsSpan(18), out int upModifiers)) KeyMapping.VolumeUpModifiers = upModifiers & 15;
+                else if (line.StartsWith("KeyMapEnabled=", StringComparison.OrdinalIgnoreCase) &&
+                         bool.TryParse(line.AsSpan(14), out bool km)) KeyMapping.Enabled = km;
+                else if (line.StartsWith("VolumeDownKey=", StringComparison.OrdinalIgnoreCase) &&
+                         int.TryParse(line.AsSpan(14), out int vdKey)) KeyMapping.VolumeDown.Vk = Math.Clamp(vdKey, 0, 254);
+                else if (line.StartsWith("VolumeDownScan=", StringComparison.OrdinalIgnoreCase) &&
+                         int.TryParse(line.AsSpan(15), out int vdSc)) KeyMapping.VolumeDown.ScanCode = Math.Clamp(vdSc, 0, 255);
+                else if (line.StartsWith("VolumeDownUseScan=", StringComparison.OrdinalIgnoreCase) &&
+                         bool.TryParse(line.AsSpan(18), out bool vdUs)) KeyMapping.VolumeDown.UseScanCode = vdUs;
+                else if (line.StartsWith("VolumeDownExtended=", StringComparison.OrdinalIgnoreCase) &&
+                         bool.TryParse(line.AsSpan(19), out bool vdEx)) KeyMapping.VolumeDown.Extended = vdEx;
+                else if (line.StartsWith("VolumeDownModifiers=", StringComparison.OrdinalIgnoreCase) &&
+                         uint.TryParse(line.AsSpan(20), out uint vdMod)) KeyMapping.VolumeDown.Modifiers = KeyMappingConfig.ClampModifiers(vdMod);
+                else if (line.StartsWith("VolumeUpKey=", StringComparison.OrdinalIgnoreCase) &&
+                         int.TryParse(line.AsSpan(12), out int vuKey)) KeyMapping.VolumeUp.Vk = Math.Clamp(vuKey, 0, 254);
+                else if (line.StartsWith("VolumeUpScan=", StringComparison.OrdinalIgnoreCase) &&
+                         int.TryParse(line.AsSpan(13), out int vuSc)) KeyMapping.VolumeUp.ScanCode = Math.Clamp(vuSc, 0, 255);
+                else if (line.StartsWith("VolumeUpUseScan=", StringComparison.OrdinalIgnoreCase) &&
+                         bool.TryParse(line.AsSpan(16), out bool vuUs)) KeyMapping.VolumeUp.UseScanCode = vuUs;
+                else if (line.StartsWith("VolumeUpExtended=", StringComparison.OrdinalIgnoreCase) &&
+                         bool.TryParse(line.AsSpan(17), out bool vuEx)) KeyMapping.VolumeUp.Extended = vuEx;
+                else if (line.StartsWith("VolumeUpModifiers=", StringComparison.OrdinalIgnoreCase) &&
+                         uint.TryParse(line.AsSpan(18), out uint vuMod)) KeyMapping.VolumeUp.Modifiers = KeyMappingConfig.ClampModifiers(vuMod);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -67,9 +83,17 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         main = new MainWindow();
-        keyRemap = new KeyRemapService(KeyMapping);
         tray = new TrayIconService(Launch, ToggleFlyout, Refresh, OnDisplayChanged, ExitApp);
-        sampling = Timer(400, Sample);
+        keyRemap = new KeyChordListener(() => KeyMapping, msg =>
+        {
+            main?.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (Exiting) return;
+                HardwareError = msg;
+                DeviceChanged?.Invoke();
+            });
+        });
+        sampling = Timer(500, Sample);
         syncing = Timer(3000, Refresh);
         torchTimer = Timer(2000, () =>
         {
@@ -170,15 +194,24 @@ public partial class App : Application
 
     void EnsureOverlay()
     {
-        var scale = Native.WorkArea(Config.PosX == -1 && Config.PosY == -1
-            ? new Windows.Graphics.PointInt32(0, 0)
-            : new Windows.Graphics.PointInt32(Config.PosX, Config.PosY)).Scale;
-        if (overlay != null && overlay.NeedsRecreate(scale))
+        if (overlay != null)
         {
+            uint winDpi = Native.GetDpiForWindow(Native.Handle(overlay));
+            double curScale = winDpi > 0 ? winDpi / 96d : Native.WorkArea(Config.PosX == -1 && Config.PosY == -1
+                ? new Windows.Graphics.PointInt32(0, 0)
+                : new Windows.Graphics.PointInt32(Config.PosX, Config.PosY)).Scale;
+            if (!overlay.NeedsRecreate(curScale))
+            {
+                overlay.UpdateHud();
+                return;
+            }
             overlay.DisposeWindow();
             overlay = null;
         }
-        overlay ??= new FpsHudWindow(scale);
+        var scale = Native.WorkArea(Config.PosX == -1 && Config.PosY == -1
+            ? new Windows.Graphics.PointInt32(0, 0)
+            : new Windows.Graphics.PointInt32(Config.PosX, Config.PosY)).Scale;
+        overlay = new FpsHudWindow(scale);
         overlay.UpdateHud();
     }
 
@@ -230,20 +263,13 @@ public partial class App : Application
         Sample();
     }
 
-    internal void ApplySettings(bool saveUi = false)
-    {
-        if (saveUi) SaveUiSettings();
-        Config.Save();
-        SettingsChanged?.Invoke();
-        if (Config.Enabled) EnsureOverlay();
-        else overlay?.AppWindow.Hide();
-    }
+    internal bool ChordDeviceConnected => keyRemap?.Connected == true;
 
     internal void UpdateKeyMapping(Action<KeyMappingConfig> update)
     {
         update(KeyMapping);
-        keyRemap?.Apply(true);
         SaveUiSettings();
+        keyRemap?.RequestSync(force: true);
         SettingsChanged?.Invoke();
         DeviceChanged?.Invoke();
     }
@@ -252,18 +278,39 @@ public partial class App : Application
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(settings));
-            File.WriteAllText(settings,
+            string dir = Path.GetDirectoryName(settings);
+            Directory.CreateDirectory(dir);
+            string tmp = settings + ".tmp";
+            string body =
                 $"Theme={Theme}\r\nLang={(Lang.IsZh ? "zh" : "en")}\r\n" +
                 $"KeyMapEnabled={KeyMapping.Enabled}\r\n" +
-                $"VolumeDownKey={KeyMapping.VolumeDownKey}\r\nVolumeDownModifiers={KeyMapping.VolumeDownModifiers}\r\n" +
-                $"VolumeUpKey={KeyMapping.VolumeUpKey}\r\nVolumeUpModifiers={KeyMapping.VolumeUpModifiers}\r\n");
+                $"VolumeDownKey={KeyMapping.VolumeDown.Vk}\r\n" +
+                $"VolumeDownScan={KeyMapping.VolumeDown.ScanCode}\r\n" +
+                $"VolumeDownUseScan={KeyMapping.VolumeDown.UseScanCode}\r\n" +
+                $"VolumeDownExtended={KeyMapping.VolumeDown.Extended}\r\n" +
+                $"VolumeDownModifiers={KeyMapping.VolumeDown.Modifiers}\r\n" +
+                $"VolumeUpKey={KeyMapping.VolumeUp.Vk}\r\n" +
+                $"VolumeUpScan={KeyMapping.VolumeUp.ScanCode}\r\n" +
+                $"VolumeUpUseScan={KeyMapping.VolumeUp.UseScanCode}\r\n" +
+                $"VolumeUpExtended={KeyMapping.VolumeUp.Extended}\r\n" +
+                $"VolumeUpModifiers={KeyMapping.VolumeUp.Modifiers}\r\n";
+            File.WriteAllText(tmp, body);
+            File.Move(tmp, settings, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             HardwareError = Lang.T("无法保存设置 ", "Failed to save settings ") + ex.Message;
             DeviceChanged?.Invoke();
         }
+    }
+
+    internal void ApplySettings(bool saveUi = false)
+    {
+        if (saveUi) SaveUiSettings();
+        Config.Save();
+        SettingsChanged?.Invoke();
+        if (Config.Enabled) EnsureOverlay();
+        else overlay?.AppWindow.Hide();
     }
 
     async void Sample()
@@ -281,12 +328,10 @@ public partial class App : Application
         finally { samplingNow = false; }
     }
 
-    internal bool ChordDeviceConnected => keyRemap?.Connected == true;
-
     internal void Refresh()
     {
         if (Exiting) return;
-        keyRemap?.Apply();
+        keyRemap?.RequestSync();
         Change(null);
     }
 

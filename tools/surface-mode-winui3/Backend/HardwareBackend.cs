@@ -262,34 +262,6 @@ internal sealed class HardwareBackend {
         }
     }
 
-    static string FindBacklightHidPath() => FindHidPath(NanosicVendorId, NanosicProductId,
-        NanosicBacklightUsagePage, NanosicBacklightUsage, 0);
-
-    internal static SafeFileHandle OpenChordDevice() {
-        string path = FindHidPath(0x2717, 0x5850, 0xff58, 1, 2);
-        if (path == null) return null;
-        var handle = CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
-        if (!handle.IsInvalid) return handle;
-        handle.Dispose();
-        return null;
-    }
-
-    internal static bool SetChordMask(SafeFileHandle handle, byte mask) =>
-        HidD_SetFeature(handle, new byte[] { 3, mask }, 2);
-
-    // Separate feature-only collection. Never send torch commands to the chord device.
-    internal static ShengControlCenter.ITorchHid OpenTorchDevice() {
-        string path = FindHidPath(0x2717, 0x5850, 0xff58, 4, 0);
-        if (path == null) return null;
-        return new TorchHid(OpenHidForFeature(path));
-    }
-
-    sealed class TorchHid(SafeFileHandle handle) : ShengControlCenter.ITorchHid {
-        public bool Read(byte[] report) => !handle.IsInvalid && HidD_GetFeature(handle, report, report.Length);
-        public bool Write(byte[] report) => !handle.IsInvalid && HidD_SetFeature(handle, report, report.Length);
-        public void Dispose() => handle.Dispose();
-    }
-
     static string FindHidPath(ushort vendor, ushort product, ushort page, ushort usage, int inputSize) {
         Guid g = HidGuid;
         IntPtr info = SetupDiGetClassDevs(ref g, IntPtr.Zero, IntPtr.Zero, 0x12);
@@ -317,6 +289,36 @@ internal sealed class HardwareBackend {
             SetupDiDestroyDeviceInfoList(info);
         }
         return null;
+    }
+
+    static string FindBacklightHidPath() => FindHidPath(NanosicVendorId, NanosicProductId,
+        NanosicBacklightUsagePage, NanosicBacklightUsage, 0);
+
+    internal static SafeFileHandle OpenChordDevice() {
+        string path = FindHidPath(0x2717, 0x5850, 0xFF58, 1, 2);
+        if (path == null) return null;
+        var handle = CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+        if (!handle.IsInvalid) return handle;
+        handle.Dispose();
+        return null;
+    }
+
+    internal static bool SetChordFeature(SafeFileHandle handle, byte[] report) {
+        if (handle == null || handle.IsInvalid || handle.IsClosed || report == null || report.Length < 2) return false;
+        return HidD_SetFeature(handle, report, report.Length);
+    }
+
+    // Separate feature-only collection. Never send torch commands to the chord device.
+    internal static ShengControlCenter.ITorchHid OpenTorchDevice() {
+        string path = FindHidPath(0x2717, 0x5850, 0xFF58, 4, 0);
+        if (path == null) return null;
+        return new TorchHid(OpenHidForFeature(path));
+    }
+
+    sealed class TorchHid(SafeFileHandle handle) : ShengControlCenter.ITorchHid {
+        public bool Read(byte[] report) => !handle.IsInvalid && HidD_GetFeature(handle, report, report.Length);
+        public bool Write(byte[] report) => !handle.IsInvalid && HidD_SetFeature(handle, report, report.Length);
+        public void Dispose() => handle.Dispose();
     }
 
     static SafeFileHandle OpenHidForFeature(string path) {
