@@ -54,6 +54,7 @@ Check(keyMapping.Mask == 2 && keyMapping.Resolve(3, 1) == default &&
     keyMapping.Resolve(3, 2) == (0x53, 12), "custom shortcut and unmapped key");
 keyMapping.Enabled = false;
 Check(keyMapping.Mask == 0 && keyMapping.Resolve(3, 2) == default, "disabled mappings");
+await TorchChecks.Run(Check);
 
 // Verify official default EQ preset (QcomAudio v2.4.3+ dax-default.xml 7-stage, 0 dB tweeter trim, DSP effects OFF)
 // and custom readback round-trip across the 312-byte kernel ABI in both ZH and EN modes.
@@ -137,4 +138,4 @@ try
 }
 finally { Directory.Delete(dir, true); }
 
-Console.WriteLine("Interop layouts, seven QcomAudio payloads, frame metrics, PE guard and restore checks passed.");
+Console.WriteLine("Interop layouts, simulated torch reports, seven QcomAudio payloads, frame metrics, PE guard and restore checks passed.");

@@ -277,6 +277,19 @@ internal sealed class HardwareBackend {
     internal static bool SetChordMask(SafeFileHandle handle, byte mask) =>
         HidD_SetFeature(handle, new byte[] { 3, mask }, 2);
 
+    // Separate feature-only collection. Never send torch commands to the chord device.
+    internal static ShengControlCenter.ITorchHid OpenTorchDevice() {
+        string path = FindHidPath(0x2717, 0x5850, 0xff58, 4, 0);
+        if (path == null) return null;
+        return new TorchHid(OpenHidForFeature(path));
+    }
+
+    sealed class TorchHid(SafeFileHandle handle) : ShengControlCenter.ITorchHid {
+        public bool Read(byte[] report) => !handle.IsInvalid && HidD_GetFeature(handle, report, report.Length);
+        public bool Write(byte[] report) => !handle.IsInvalid && HidD_SetFeature(handle, report, report.Length);
+        public void Dispose() => handle.Dispose();
+    }
+
     static string FindHidPath(ushort vendor, ushort product, ushort page, ushort usage, int inputSize) {
         Guid g = HidGuid;
         IntPtr info = SetupDiGetClassDevs(ref g, IntPtr.Zero, IntPtr.Zero, 0x12);

@@ -30,6 +30,8 @@ public partial class App : Application
     internal HardwareBackend.State Device { get; private set; }
     internal TelemetryBackend.Reading Stats { get; private set; }
     internal readonly KeyMappingConfig KeyMapping = new();
+    internal readonly TorchService Torch = new(HardwareBackend.OpenTorchDevice);
+    DispatcherTimer torchTimer;
     internal event Action DeviceChanged, StatsChanged, SettingsChanged;
     internal string HardwareError { get; private set; }
     internal bool OglBusy { get; private set; }
@@ -69,6 +71,14 @@ public partial class App : Application
         tray = new TrayIconService(Launch, ToggleFlyout, Refresh, OnDisplayChanged, ExitApp);
         sampling = Timer(400, Sample);
         syncing = Timer(3000, Refresh);
+        torchTimer = Timer(2000, () =>
+        {
+            if (Exiting) return;
+            if (Torch.Leased) _ = Torch.RefreshAsync(renew: true);
+            else if (flyout?.AppWindow.IsVisible == true && Torch.Status is TorchStatus.On
+                or TorchStatus.Starting or TorchStatus.Stopping or TorchStatus.Suspended or TorchStatus.IoError)
+                _ = Torch.RefreshAsync();
+        });
         reopenFlyout = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
         reopenFlyout.Tick += (_, _) =>
         {
@@ -329,13 +339,17 @@ public partial class App : Application
         return error;
     }
 
-    internal void ExitApp()
+    internal async void ExitApp()
     {
         if (Exiting) return;
         Exiting = true;
         reopenFlyout?.Stop();
         sampling.Stop();
         syncing.Stop();
+        torchTimer.Stop();
+        // Give an in-flight feature request a chance to finish and turn the LED
+        // off. If HID is unresponsive the driver still expires its own lease.
+        await Task.WhenAny(Torch.StopAsync(), Task.Delay(2000));
         telemetry.Stop();
         keyRemap?.Dispose();
         tray.Dispose();
