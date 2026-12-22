@@ -178,6 +178,7 @@ public partial class App : Application
         }
         flyout ??= new TrayFlyoutWindow(scale);
         flyout.ShowPanel();
+        Sample();
         Refresh();
     }
 
@@ -271,6 +272,7 @@ public partial class App : Application
         reopenFlyout?.Stop();
         flyout?.AppWindow.Hide();
         main.ShowPage(page);
+        Sample();
     }
 
     internal void ToggleTheme()
@@ -359,7 +361,9 @@ public partial class App : Application
         try
         {
             bool capture = Config.Enabled || (main.AppWindow.IsVisible && main.CurrentPage == 3);
-            Stats = await Task.Run(() => telemetry.Sample(capture));
+            bool powerVisible = flyout?.AppWindow.IsVisible == true ||
+                (main.AppWindow.IsVisible && main.CurrentPage == 0) || (capture && Config.ShowPower);
+            Stats = await Task.Run(() => telemetry.Sample(capture, powerVisible));
             if (Exiting) return;
             StatsChanged?.Invoke();
             if (Config.Enabled) EnsureOverlay();
