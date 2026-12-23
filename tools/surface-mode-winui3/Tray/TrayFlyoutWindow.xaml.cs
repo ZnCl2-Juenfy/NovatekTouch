@@ -109,7 +109,7 @@ public sealed partial class TrayFlyoutWindow : Window
         BypassPercent.Text = $"{app.BypassThreshold}%";
         BypassResult.Text = app.BypassFailed ? Lang.T("请求失败，将重试", "Request failed, retrying")
             : app.BypassRequested ? Lang.T("已请求直供电", "Bypass requested")
-            : Lang.T($"接电且低于 {app.BypassThreshold}% 自动开启", $"Enable below {app.BypassThreshold}% on AC power");
+            : Lang.T($"接电且电量达到或超过 {app.BypassThreshold}% 自动开启", $"Enable on AC at or above {app.BypassThreshold}%");
         updatingBypass = false;
     }
     void ReadTorch()
