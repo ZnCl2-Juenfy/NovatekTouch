@@ -85,6 +85,27 @@ public sealed partial class TrayFlyoutWindow : Window
 
     void ReadBattery() => Battery.Text = app.Stats?.Battery ?? "--";
 
+    void StartBypass(object sender, RoutedEventArgs args) => RequestBypass(true);
+    void StopBypass(object sender, RoutedEventArgs args) => RequestBypass(false);
+
+    async void RequestBypass(bool bypass)
+    {
+        BypassStart.IsEnabled = BypassStop.IsEnabled = false;
+        try
+        {
+            bool sent = await System.Threading.Tasks.Task.Run(
+                () => ShengFpsHud.BatteryRateReader.RequestChargeMode(bypass));
+            if (!disposed)
+                BypassResult.Text = sent
+                    ? Lang.T("请求已发送，硬件状态未验证。", "Request sent. Hardware state is unverified.")
+                    : Lang.T("驱动不支持或没有写入权限。", "Driver unavailable or write access denied.");
+        }
+        finally
+        {
+            if (!disposed) BypassStart.IsEnabled = BypassStop.IsEnabled = true;
+        }
+    }
+
     void ReadTorch()
     {
         var torch = app.Torch;
@@ -146,6 +167,10 @@ public sealed partial class TrayFlyoutWindow : Window
 
     void ApplyTheme()
     {
+        BypassPanel.Header = Lang.T("直供电（实验）", "Bypass charging (experimental)");
+        BypassHint.Text = Lang.T("需启用实验驱动设置。最多测试 60 秒。", "Requires driver opt-in. Test lasts up to 60 seconds.");
+        BypassStart.Content = Lang.T("请求直供电", "Request bypass");
+        BypassStop.Content = Lang.T("恢复自动充电", "Restore auto");
         Root.RequestedTheme = app.Theme;
         ThemeIcon.Glyph = app.Config.IsDark ? "\uE706" : "\uE708";
         TitleText.Text = Lang.T("控制中心", "Control Center");
