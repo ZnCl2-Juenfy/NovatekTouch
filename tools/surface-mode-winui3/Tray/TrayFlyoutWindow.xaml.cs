@@ -113,6 +113,14 @@ public sealed partial class TrayFlyoutWindow : Window
         }
     }
 
+    void ChangeBypassThreshold(object sender, RangeBaseValueChangedEventArgs args)
+    {
+        if (updatingBypass) return;
+        int threshold = (int)Math.Round(args.NewValue);
+        BypassResult.Text = Lang.T($"低于 {threshold}% 时自动开启", $"Auto-enable below {threshold}%");
+        app.SetBypassThreshold(threshold);
+    }
+
     void ReadTorch()
     {
         var torch = app.Torch;
@@ -174,7 +182,9 @@ public sealed partial class TrayFlyoutWindow : Window
 
     void ApplyTheme()
     {
-        BypassSwitch.Header = Lang.T("直供电", "Bypass charging");
+        BypassLabel.Text = Lang.T("直供电", "Bypass charging");
+        BypassSlider.Value = app.BypassThreshold;
+        BypassResult.Text = Lang.T($"低于 {app.BypassThreshold}% 时自动开启", $"Auto-enable below {app.BypassThreshold}%");
         Root.RequestedTheme = app.Theme;
         ThemeIcon.Glyph = app.Config.IsDark ? "\uE706" : "\uE708";
         TitleText.Text = Lang.T("控制中心", "Control Center");

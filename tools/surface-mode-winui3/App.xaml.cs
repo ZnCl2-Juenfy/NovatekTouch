@@ -31,6 +31,8 @@ public partial class App : Application
     MainWindow main;
     DispatcherTimer sampling, syncing, reopenFlyout, torchTimer;
     bool samplingNow, reopenFlyoutPending;
+    int bypassThreshold = 80;
+    bool bypassAutoState;
     internal bool Exiting { get; private set; }
     internal HardwareBackend.State Device { get; private set; }
     internal TelemetryBackend.Reading Stats { get; private set; }
@@ -40,6 +42,7 @@ public partial class App : Application
     internal bool MainVisible => main.AppWindow.IsVisible;
     internal nint MainHandle => Native.Handle(main);
     internal ElementTheme Theme => Config.IsDark ? ElementTheme.Dark : ElementTheme.Light;
+    internal int BypassThreshold => bypassThreshold;
 
     internal App(int request, string presetId = null)
     {
@@ -60,6 +63,8 @@ public partial class App : Application
                 else if (line.Equals("Theme=Light", StringComparison.OrdinalIgnoreCase)) Config.IsDark = false;
                 else if (line.Equals("Lang=zh", StringComparison.OrdinalIgnoreCase)) Lang.SetZh(true);
                 else if (line.Equals("Lang=en", StringComparison.OrdinalIgnoreCase)) Lang.SetZh(false);
+                else if (line.StartsWith("BypassThreshold=", StringComparison.OrdinalIgnoreCase) &&
+                         int.TryParse(line.AsSpan(16), out int bt)) bypassThreshold = Math.Clamp(bt, 50, 95);
                 else if (line.StartsWith("KeyMapEnabled=", StringComparison.OrdinalIgnoreCase) &&
                          bool.TryParse(line.AsSpan(14), out bool km)) KeyMapping.Enabled = km;
                 else if (line.StartsWith("VolumeDownKey=", StringComparison.OrdinalIgnoreCase) &&
@@ -335,6 +340,7 @@ public partial class App : Application
             string body =
                 $"Theme={Theme}\r\nLang={(Lang.IsZh ? "zh" : "en")}\r\n" +
                 $"KeyMapEnabled={KeyMapping.Enabled}\r\n" +
+                $"BypassThreshold={bypassThreshold}\r\n" +
                 $"VolumeDownKey={KeyMapping.VolumeDown.Vk}\r\n" +
                 $"VolumeDownScan={KeyMapping.VolumeDown.ScanCode}\r\n" +
                 $"VolumeDownUseScan={KeyMapping.VolumeDown.UseScanCode}\r\n" +
@@ -353,6 +359,27 @@ public partial class App : Application
             HardwareError = Lang.T("无法保存设置 ", "Failed to save settings ") + ex.Message;
             DeviceChanged?.Invoke();
         }
+    }
+
+    internal void SetBypassThreshold(int threshold)
+    {
+        bypassThreshold = Math.Clamp(threshold, 50, 95);
+        SaveUiSettings();
+    }
+
+    void ApplyAutomaticBypass(string batteryText)
+    {
+        int percent = 0;
+        foreach (char c in batteryText)
+        {
+            if (char.IsDigit(c)) percent = percent * 10 + (c - '0');
+            else if (percent > 0) break;
+        }
+        if (percent <= 0) return;
+        bool shouldBypass = percent < bypassThreshold;
+        if (shouldBypass == bypassAutoState) return;
+        bypassAutoState = shouldBypass;
+        _ = Task.Run(() => BatteryRateReader.RequestChargeMode(shouldBypass));
     }
 
     internal void ApplySettings(bool saveUi = false)
@@ -377,6 +404,7 @@ public partial class App : Application
             var prev = Stats;
             var next = await Task.Run(() => telemetry.Sample(capture, powerVisible));
             Stats = next;
+            ApplyAutomaticBypass(next.Battery);
             if (Exiting) return;
             if (prev == null || prev.Cpu != next.Cpu || prev.Ram != next.Ram || prev.Battery != next.Battery ||
                 capture || Config.Enabled)
