@@ -465,7 +465,7 @@ internal sealed class Win32GameDisplayController : IGameDisplayController
 
     internal static bool CanBypass(int threshold) =>
         GetSystemPowerStatus(out var status) && status.ACLineStatus == 1 &&
-        status.BatteryLifePercent <= 100 && status.BatteryLifePercent >= threshold;
+        status.BatteryLifePercent <= 100 && status.BatteryLifePercent < threshold;
 
     static DEVMODEW NewDevMode() => new() { dmSize = (ushort)Marshal.SizeOf<DEVMODEW>() };
 
