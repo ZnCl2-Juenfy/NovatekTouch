@@ -2,7 +2,6 @@ using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Windows.Graphics;
 
 namespace ShengControlCenter;
@@ -23,6 +22,17 @@ public sealed partial class TrayFlyoutWindow : Window
         Native.Floating(this, false);
         quick = new QuickSettings(null, null, null, null, Surface, Performance, Thermal, true, rotation: RotationPills);
         hud = new HudOptions(Master, Metrics, true);
+        app.BypassChanged += ReadBypass;
+        BypassSwitch.Toggled += (_, _) =>
+        {
+            if (!updatingBypass && !disposed && !app.Exiting) app.SetBypassEnabled(BypassSwitch.IsOn);
+        };
+        BypassSlider.ValueChanged += (_, args) =>
+        {
+            if (updatingBypass || disposed || app.Exiting) return;
+            app.SetBypassThreshold((int)Math.Round(args.NewValue));
+            ReadBypass();
+        };
         app.SettingsChanged += ApplyTheme;
         app.StatsChanged += ReadBattery;
         app.DeviceChanged += ReadError;
@@ -75,6 +85,7 @@ public sealed partial class TrayFlyoutWindow : Window
         if (disposed) return;
         disposed = true;
         allowClose = true;
+        app.BypassChanged -= ReadBypass;
         app.SettingsChanged -= ApplyTheme;
         app.StatsChanged -= ReadBattery;
         app.DeviceChanged -= ReadError;
@@ -88,40 +99,19 @@ public sealed partial class TrayFlyoutWindow : Window
 
     bool updatingBypass;
 
-    async void ChangeBypass(object sender, RoutedEventArgs args)
+    void ReadBypass()
     {
-        if (updatingBypass || disposed || app.Exiting) return;
-        bool bypass = BypassSwitch.IsOn;
-        BypassSwitch.IsEnabled = false;
-        try
-        {
-            bool sent = await System.Threading.Tasks.Task.Run(
-                () => ShengFpsHud.BatteryRateReader.RequestChargeMode(bypass));
-            if (disposed) return;
-            BypassResult.Text = sent
-                ? Lang.T("请求已发送，等待硬件确认。", "Request sent. Hardware status is unconfirmed.")
-                : Lang.T("驱动不支持或没有写入权限。", "Driver unavailable or write access denied.");
-            if (!sent)
-            {
-                updatingBypass = true;
-                BypassSwitch.IsOn = !bypass;
-                updatingBypass = false;
-            }
-        }
-        finally
-        {
-            if (!disposed) BypassSwitch.IsEnabled = true;
-        }
+        updatingBypass = true;
+        BypassSwitch.IsOn = app.BypassEnabled;
+        BypassOnBadge.Opacity = BypassIconOn.Opacity = app.BypassEnabled ? 1 : 0;
+        BypassIconOff.Opacity = app.BypassEnabled ? 0 : 1;
+        BypassSlider.Value = app.BypassThreshold;
+        BypassPercent.Text = $"{app.BypassThreshold}%";
+        BypassResult.Text = app.BypassFailed ? Lang.T("请求失败，将重试", "Request failed, retrying")
+            : app.BypassRequested ? Lang.T("已请求直供电", "Bypass requested")
+            : Lang.T($"接电后达到 {app.BypassThreshold}% 自动开启", $"Enable at {app.BypassThreshold}% on AC power");
+        updatingBypass = false;
     }
-
-    void ChangeBypassThreshold(object sender, RangeBaseValueChangedEventArgs args)
-    {
-        if (updatingBypass) return;
-        int threshold = (int)Math.Round(args.NewValue);
-        BypassResult.Text = Lang.T($"低于 {threshold}% 时自动开启", $"Auto-enable below {threshold}%");
-        app.SetBypassThreshold(threshold);
-    }
-
     void ReadTorch()
     {
         var torch = app.Torch;
@@ -183,9 +173,10 @@ public sealed partial class TrayFlyoutWindow : Window
 
     void ApplyTheme()
     {
-        BypassLabel.Text = Lang.T("直供电", "Bypass charging");
-        BypassSlider.Value = app.BypassThreshold;
-        BypassResult.Text = Lang.T($"低于 {app.BypassThreshold}% 时自动开启", $"Auto-enable below {app.BypassThreshold}%");
+        BypassLabel.Text = Lang.T("自动直供电", "Auto bypass");
+        AutomationProperties.SetName(BypassSwitch, BypassLabel.Text);
+        AutomationProperties.SetName(BypassSlider, Lang.T("开启电量", "Battery threshold"));
+        ReadBypass();
         Root.RequestedTheme = app.Theme;
         ThemeIcon.Glyph = app.Config.IsDark ? "\uE706" : "\uE708";
         TitleText.Text = Lang.T("控制中心", "Control Center");

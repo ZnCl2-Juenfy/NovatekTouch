@@ -33,6 +33,11 @@ public partial class App : Application
     bool samplingNow, reopenFlyoutPending;
     int bypassThreshold = 80;
     bool bypassAutoState;
+    long retryBypass;
+    internal bool BypassEnabled { get; private set; }
+    internal event Action BypassChanged;
+    internal bool BypassFailed => retryBypass != 0;
+    internal bool BypassRequested => bypassAutoState;
     internal bool Exiting { get; private set; }
     internal HardwareBackend.State Device { get; private set; }
     internal TelemetryBackend.Reading Stats { get; private set; }
@@ -63,6 +68,8 @@ public partial class App : Application
                 else if (line.Equals("Theme=Light", StringComparison.OrdinalIgnoreCase)) Config.IsDark = false;
                 else if (line.Equals("Lang=zh", StringComparison.OrdinalIgnoreCase)) Lang.SetZh(true);
                 else if (line.Equals("Lang=en", StringComparison.OrdinalIgnoreCase)) Lang.SetZh(false);
+                else if (line.StartsWith("BypassEnabled=") && bool.TryParse(line.AsSpan(14), out bool enabled))
+                    BypassEnabled = enabled;
                 else if (line.StartsWith("BypassThreshold=", StringComparison.OrdinalIgnoreCase) &&
                          int.TryParse(line.AsSpan(16), out int bt)) bypassThreshold = Math.Clamp(bt, 50, 95);
                 else if (line.StartsWith("KeyMapEnabled=", StringComparison.OrdinalIgnoreCase) &&
@@ -340,7 +347,7 @@ public partial class App : Application
             string body =
                 $"Theme={Theme}\r\nLang={(Lang.IsZh ? "zh" : "en")}\r\n" +
                 $"KeyMapEnabled={KeyMapping.Enabled}\r\n" +
-                $"BypassThreshold={bypassThreshold}\r\n" +
+                $"BypassEnabled={BypassEnabled}\r\nBypassThreshold={bypassThreshold}\r\n" +
                 $"VolumeDownKey={KeyMapping.VolumeDown.Vk}\r\n" +
                 $"VolumeDownScan={KeyMapping.VolumeDown.ScanCode}\r\n" +
                 $"VolumeDownUseScan={KeyMapping.VolumeDown.UseScanCode}\r\n" +
@@ -367,21 +374,30 @@ public partial class App : Application
         SaveUiSettings();
     }
 
-    void ApplyAutomaticBypass(string batteryText)
+    internal void SetBypassEnabled(bool enabled)
     {
-        int percent = 0;
-        foreach (char c in batteryText)
-        {
-            if (char.IsDigit(c)) percent = percent * 10 + (c - '0');
-            else if (percent > 0) break;
-        }
-        if (percent <= 0) return;
-        bool shouldBypass = percent < bypassThreshold;
-        if (shouldBypass == bypassAutoState) return;
-        bypassAutoState = shouldBypass;
-        _ = Task.Run(() => BatteryRateReader.RequestChargeMode(shouldBypass));
+        BypassEnabled = enabled;
+        retryBypass = 0;
+        SaveUiSettings();
+        BypassChanged?.Invoke();
+        Sample();
     }
 
+    async Task ApplyAutomaticBypass()
+    {
+        if (!BypassEnabled && !bypassAutoState) return;
+        bool want = BypassEnabled && Win32GameDisplayController.CanBypass(bypassThreshold);
+        if (want == bypassAutoState)
+        {
+            if (BypassFailed) { retryBypass = 0; BypassChanged?.Invoke(); }
+            return;
+        }
+        if (Environment.TickCount64 < retryBypass) return;
+        bool sent = await Task.Run(() => BatteryRateReader.RequestChargeMode(want));
+        if (sent) bypassAutoState = want;
+        retryBypass = sent ? 0 : Environment.TickCount64 + 15000;
+        BypassChanged?.Invoke();
+    }
     internal void ApplySettings(bool saveUi = false)
     {
         if (saveUi) SaveUiSettings();
@@ -404,7 +420,7 @@ public partial class App : Application
             var prev = Stats;
             var next = await Task.Run(() => telemetry.Sample(capture, powerVisible));
             Stats = next;
-            ApplyAutomaticBypass(next.Battery);
+            if (!Exiting) await ApplyAutomaticBypass();
             if (Exiting) return;
             if (prev == null || prev.Cpu != next.Cpu || prev.Ram != next.Ram || prev.Battery != next.Battery ||
                 capture || Config.Enabled)
