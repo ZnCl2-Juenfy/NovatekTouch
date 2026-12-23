@@ -71,7 +71,7 @@ public partial class App : Application
                 else if (line.StartsWith("BypassEnabled=") && bool.TryParse(line.AsSpan(14), out bool enabled))
                     BypassEnabled = enabled;
                 else if (line.StartsWith("BypassThreshold=", StringComparison.OrdinalIgnoreCase) &&
-                         int.TryParse(line.AsSpan(16), out int bt)) bypassThreshold = Math.Clamp(bt, 50, 95);
+                         int.TryParse(line.AsSpan(16), out int bt)) bypassThreshold = Math.Clamp(bt, 50, 100);
                 else if (line.StartsWith("KeyMapEnabled=", StringComparison.OrdinalIgnoreCase) &&
                          bool.TryParse(line.AsSpan(14), out bool km)) KeyMapping.Enabled = km;
                 else if (line.StartsWith("VolumeDownKey=", StringComparison.OrdinalIgnoreCase) &&
@@ -370,7 +370,7 @@ public partial class App : Application
 
     internal void SetBypassThreshold(int threshold)
     {
-        bypassThreshold = Math.Clamp(threshold, 50, 95);
+        bypassThreshold = Math.Clamp(threshold, 50, 100);
         SaveUiSettings();
     }
 
