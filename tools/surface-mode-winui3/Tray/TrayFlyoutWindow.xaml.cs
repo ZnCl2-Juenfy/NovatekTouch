@@ -85,24 +85,31 @@ public sealed partial class TrayFlyoutWindow : Window
 
     void ReadBattery() => Battery.Text = app.Stats?.Battery ?? "--";
 
-    void StartBypass(object sender, RoutedEventArgs args) => RequestBypass(true);
-    void StopBypass(object sender, RoutedEventArgs args) => RequestBypass(false);
+    bool updatingBypass;
 
-    async void RequestBypass(bool bypass)
+    async void ChangeBypass(object sender, RoutedEventArgs args)
     {
-        BypassStart.IsEnabled = BypassStop.IsEnabled = false;
+        if (updatingBypass || disposed || app.Exiting) return;
+        bool bypass = BypassSwitch.IsOn;
+        BypassSwitch.IsEnabled = false;
         try
         {
             bool sent = await System.Threading.Tasks.Task.Run(
                 () => ShengFpsHud.BatteryRateReader.RequestChargeMode(bypass));
-            if (!disposed)
-                BypassResult.Text = sent
-                    ? Lang.T("请求已发送，硬件状态未验证。", "Request sent. Hardware state is unverified.")
-                    : Lang.T("驱动不支持或没有写入权限。", "Driver unavailable or write access denied.");
+            if (disposed) return;
+            BypassResult.Text = sent
+                ? Lang.T("请求已发送，等待硬件确认。", "Request sent. Hardware status is unconfirmed.")
+                : Lang.T("驱动不支持或没有写入权限。", "Driver unavailable or write access denied.");
+            if (!sent)
+            {
+                updatingBypass = true;
+                BypassSwitch.IsOn = !bypass;
+                updatingBypass = false;
+            }
         }
         finally
         {
-            if (!disposed) BypassStart.IsEnabled = BypassStop.IsEnabled = true;
+            if (!disposed) BypassSwitch.IsEnabled = true;
         }
     }
 
@@ -167,10 +174,7 @@ public sealed partial class TrayFlyoutWindow : Window
 
     void ApplyTheme()
     {
-        BypassPanel.Header = Lang.T("直供电（实验）", "Bypass charging (experimental)");
-        BypassHint.Text = Lang.T("需启用实验驱动设置。最多测试 60 秒。", "Requires driver opt-in. Test lasts up to 60 seconds.");
-        BypassStart.Content = Lang.T("请求直供电", "Request bypass");
-        BypassStop.Content = Lang.T("恢复自动充电", "Restore auto");
+        BypassSwitch.Header = Lang.T("直供电", "Bypass charging");
         Root.RequestedTheme = app.Theme;
         ThemeIcon.Glyph = app.Config.IsDark ? "\uE706" : "\uE708";
         TitleText.Text = Lang.T("控制中心", "Control Center");

@@ -17,16 +17,6 @@
   <ScrollViewer x:Name="Scroller" Grid.Row="1">
    <StackPanel Spacing="10" Padding="1,0,6,4">
     <TextBlock x:Name="ErrorText" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCriticalBrush}" Visibility="Collapsed"/>
-    <Expander x:Name="BypassPanel" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-     <StackPanel Spacing="8">
-      <TextBlock x:Name="BypassHint" TextWrapping="Wrap"/>
-      <StackPanel Orientation="Horizontal" Spacing="8">
-       <Button x:Name="BypassStart" Click="StartBypass"/>
-       <Button x:Name="BypassStop" Click="StopBypass"/>
-      </StackPanel>
-      <TextBlock x:Name="BypassResult" TextWrapping="Wrap"/>
-     </StackPanel>
-    </Expander>
     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
             BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
             BorderThickness="1" CornerRadius="8" Padding="14,10">
@@ -51,6 +41,12 @@
               Value="16" IsEnabled="False" IsThumbToolTipEnabled="False" Margin="0,-2,0,-2"/>
       <TextBlock x:Name="TorchHint" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"
                  AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+     </StackPanel>
+    </Border>
+    <Border Style="{StaticResource Card}">
+     <StackPanel Spacing="4">
+      <ToggleSwitch x:Name="BypassSwitch" Toggled="ChangeBypass"/>
+      <TextBlock x:Name="BypassResult" TextWrapping="Wrap"/>
      </StackPanel>
     </Border>
     <TextBlock x:Name="RotationHeader" FontWeight="SemiBold"/>
